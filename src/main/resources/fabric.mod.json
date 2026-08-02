@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "id": "craftsades",
+  "version": "${version}",
+  "name": "craftsades",
+  "description": "Multithreaded Fantasy may not be a Myth after all",
+  "authors": [],
+  "contact": {},
+  "license": "MIT",
+  "icon": "assets/craftsades/icon.png",
+  "environment": "*",
+  "entrypoints": {
+    "client": [
+      "com.github.tatercertified.craftsades.client.CraftsadesClient"
+    ],
+    "main": [
+      "com.github.tatercertified.craftsades.Craftsades"
+    ]
+  },
+  "mixins": [
+    "craftsades.mixins.json"
+  ],
+  "depends": {
+    "fabricloader": ">=${loader_version}",
+    "fabric-api": "*",
+    "minecraft": "${minecraft_version}"
+  }
+}
