@@ -1,6 +1,7 @@
 package com.github.tatercertified.craftsades.blocks.entity;
 
 import com.github.tatercertified.craftsades.interfaces.KeepControlled;
+import com.github.tatercertified.craftsades.kingdom.Kingdom;
 import com.github.tatercertified.craftsades.storage.KeepEntry;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -12,12 +13,14 @@ import java.util.*;
 public class KeepCoreBlockEntity extends BlockEntity {
     private final HashMap<String, ArrayList<KeepEntry>> STORAGE = new HashMap<>();
     private final Set<KeepControlled> TRACKED_STORAGE = new HashSet<>();
+    private final Kingdom kingdom;
 
     // TODO Register in BlockEntityTypes.java
     public static BlockEntityType<KeepCoreBlockEntity> KEEP_CORE;
 
-    public KeepCoreBlockEntity(BlockPos worldPosition, BlockState blockState) {
+    public KeepCoreBlockEntity(BlockPos worldPosition, BlockState blockState, Kingdom kingdom) {
         super(KEEP_CORE, worldPosition, blockState);
+        this.kingdom = kingdom;
     }
 
     /**
