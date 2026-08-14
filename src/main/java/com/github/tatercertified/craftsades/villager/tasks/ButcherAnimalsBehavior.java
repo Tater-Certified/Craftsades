@@ -52,7 +52,7 @@ public class ButcherAnimalsBehavior extends Behavior<Villager> {
 
             // Breed if under the cap and have enough animals to do so
             if (totalPopulation < ANIMAL_POPULATION_CAP && breedable.size() >= 2) {
-                this.targetAnimal = breedable.get(0);
+                this.targetAnimal = breedable.getFirst();
                 this.mateAnimal = breedable.get(1);
                 this.isSlaughtering = false;
                 return true;
@@ -67,7 +67,7 @@ public class ButcherAnimalsBehavior extends Behavior<Villager> {
                         .orElse(adults.getFirst());
 
                 // Ensure that the villager has the food to breed the
-                if (!this.consumeAnimalFood(owner, this.targetAnimal)) {
+                if (!VillagerUtils.consumeAnimalFood(owner, this.targetAnimal)) {
                     continue;
                 }
 
@@ -175,30 +175,6 @@ public class ButcherAnimalsBehavior extends Behavior<Villager> {
             }
         }
         return bestWeapon;
-    }
-
-    private boolean consumeAnimalFood(Villager owner, Animal animal) {
-        ItemStack firstFoodStack = null;
-        for (int i = 0; i < owner.getInventory().getContainerSize(); i++) {
-            ItemStack stack = owner.getInventory().getItem(i);
-            if (animal.isFood(stack)) {
-                if (firstFoodStack == null) {
-                    // Check if this stack has enough
-                    if (stack.count() >= 2) {
-                        stack.shrink(2);
-                        return true;
-                    } else {
-                        firstFoodStack = stack;
-                    }
-                } else {
-                    // Found enough in both
-                    firstFoodStack.shrink(1);
-                    stack.shrink(1);
-                    return true;
-                }
-            }
-        }
-        return false;
     }
 
     @Override
