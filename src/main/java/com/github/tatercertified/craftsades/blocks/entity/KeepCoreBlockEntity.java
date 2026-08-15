@@ -1,19 +1,42 @@
 package com.github.tatercertified.craftsades.blocks.entity;
 
-import com.github.tatercertified.craftsades.interfaces.KeepControlled;
 import com.github.tatercertified.craftsades.kingdom.Kingdom;
-import com.github.tatercertified.craftsades.storage.KeepEntry;
+import com.github.tatercertified.craftsades.storage.KeepCoreStorage;
+import com.github.tatercertified.craftsades.storage.KeepNetworkRegistry;
+import com.github.tatercertified.craftsades.utils.CraftsadesCodecs;
+import com.github.tatercertified.craftsades.utils.StoredLocationList;
+import net.fabricmc.fabric.api.transfer.v1.item.ItemStorage;
+import net.fabricmc.fabric.api.transfer.v1.item.ItemVariant;
+import net.fabricmc.fabric.api.transfer.v1.storage.Storage;
+import net.fabricmc.fabric.api.transfer.v1.transaction.TransactionContext;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.BlockEntityTicker;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.storage.ValueInput;
+import net.minecraft.world.level.storage.ValueOutput;
 
-import java.util.*;
+import java.util.HashSet;
+import java.util.Optional;
+import java.util.Set;
 
-public class KeepCoreBlockEntity extends BlockEntity {
-    private final HashMap<String, ArrayList<KeepEntry>> STORAGE = new HashMap<>();
-    private final Set<KeepControlled> TRACKED_STORAGE = new HashSet<>();
+public class KeepCoreBlockEntity extends BlockEntity implements BlockEntityTicker<KeepCoreBlockEntity> {
+    // TODO Track kingdom ownership
     private final Kingdom kingdom;
+    public final KeepCoreStorage networkStorage = new KeepCoreStorage();
+
+    // Stores all updates that happened this tick
+    private final Set<BlockPos> dirtyContainersThisTick = new HashSet<>();
+
+    // Persisted to disk. Represents all containers owned by the network on the disk
+    private final Set<BlockPos> knownContainers = new HashSet<>();
+
+    // In-memory only. Represents containers currently loaded and accessible.
+    private final Set<BlockPos> activeContainers = new HashSet<>();
+
+    private int lifecycleTick = 0;
 
     // TODO Register in BlockEntityTypes.java
     public static BlockEntityType<KeepCoreBlockEntity> KEEP_CORE;
@@ -23,118 +46,162 @@ public class KeepCoreBlockEntity extends BlockEntity {
         this.kingdom = kingdom;
     }
 
-    /**
-     * When villagers are looking for materials, they will ask the Keep Core where the items they need are stored.
-     * This method provides those locations (as many locations as necessary to get the desired number of an item)
-     * @param type The type of item to look for
-     * @param amount The amount of that item needed
-     * @return The list of locations for the items, or null if the keep does not have enough of that item
-     */
-    public List<KeepEntry> getItemLocations(String type, int amount) {
-        ArrayList<KeepEntry> entries = STORAGE.get(type);
-        if (entries == null) {
-            return null;
-        }
+    @Override
+    protected void loadAdditional(ValueInput input) {
+        super.loadAdditional(input);
+        this.knownContainers.clear();
+        Optional<StoredLocationList> positions = input.read("containerPoses", CraftsadesCodecs.BLOCKPOS_LIST_COMPONENT_CODEC);
+        positions.ifPresent(storedLocationList -> this.knownContainers.addAll(storedLocationList.positions()));
+    }
 
-        List<KeepEntry> keepEntries = new ArrayList<>();
-        int index = 0;
-        while (amount > 0 && index < entries.size()) {
-            KeepEntry keepEntry = entries.get(index);
-            amount -= keepEntry.getCount();
-            keepEntries.add(keepEntry);
-            index++;
-        }
-
-        if (amount > 0) {
-            // There are not a sufficient number of items stored
-            return null;
-        } else {
-            return keepEntries;
-        }
+    @Override
+    protected void saveAdditional(ValueOutput output) {
+        super.saveAdditional(output);
+        output.store("containerPoses", CraftsadesCodecs.BLOCKPOS_LIST_COMPONENT_CODEC, new StoredLocationList(this.knownContainers.stream().toList()));
     }
 
     /**
-     * Adds a {@link net.minecraft.world.Container} to the Keep Core to be tracked
-     * @param controlled The container (one that extends KeepControlled) to be tracked
+     * Marks a container as being changed
+     * @param containerPos The position of the container
      */
-    public void addStorageBlock(KeepControlled controlled) {
-        if (!this.TRACKED_STORAGE.contains(controlled)) {
-            controlled.setKeep(this.worldPosition);
-            this.TRACKED_STORAGE.add(controlled);
-            controlled.pushAllItemsToKeep(this);
-        }
+    public void markStorageDirty(BlockPos containerPos) {
+        this.dirtyContainersThisTick.add(containerPos);
     }
 
     /**
-     * Removes a tracked Container from the Keep Core
-     * @param controlled The Container (that extends KeepControlled) to remove
+     * Processes all changes for the tick
      */
-    public void removeStorageBlock(KeepControlled controlled) {
-        for (String itemType : controlled.getUniqueItemTypes()) {
-            Iterator<KeepEntry> entryIterator = STORAGE.get(itemType).listIterator();
-            while (entryIterator.hasNext()) {
-                KeepEntry entry = entryIterator.next();
-                if (entry.getInstance().isEqual(controlled)) {
-                    entryIterator.remove();
-                    break;
+    public void tick() {
+        if (!this.dirtyContainersThisTick.isEmpty()) {
+            for (BlockPos chestPos : this.dirtyContainersThisTick) {
+                this.networkStorage.updateSingleStorageContainer(chestPos);
+            }
+            this.dirtyContainersThisTick.clear();
+        }
+
+        if (this.level == null || this.level.isClientSide()) {
+            return;
+        }
+
+        // Process standard inventory modifications
+        if (!this.dirtyContainersThisTick.isEmpty()) {
+            for (BlockPos chestPos : this.dirtyContainersThisTick) {
+                if (this.activeContainers.contains(chestPos)) {
+                    // Update cache for this specific chest
+                    this.networkStorage.updateSingleStorageContainer(chestPos);
                 }
             }
+            this.dirtyContainersThisTick.clear();
         }
-        this.TRACKED_STORAGE.remove(controlled);
+
+        // Sync active chunks once per second
+        if (this.lifecycleTick++ >= 20) {
+            this.lifecycleTick = 0;
+            syncChunkStates();
+        }
     }
 
-    /**
-     * Removes all tracked Containers when the BlockEntity is removed
-     */
-    public void removeAllTrackedStorage() {
-        for (KeepControlled controlled : this.TRACKED_STORAGE) {
-            controlled.setKeep(null);
-        }
-        // This is only called when the Keep Core is broken, so all data structures will be automatically cleared by the GC
-    }
+    private void syncChunkStates() {
+        // Use an iterator to allow safe removal if a chest was permanently destroyed
+        var iterator = this.knownContainers.iterator();
 
-    /**
-     * Pushes a change to a remote inventory to the Keep Core
-     * @param controlled The remote Container that has been changed
-     * @param itemType The item type that was changed
-     * @param by The amount it was changed by (+ for adding, - for removing)
-     */
-    public void pushChanges(KeepControlled controlled, String itemType, int by) {
-        List<KeepEntry> list = STORAGE.get(itemType);
+        while (iterator.hasNext()) {
+            BlockPos pos = iterator.next();
+            boolean isChunkLoaded = this.level.isLoaded(pos);
+            boolean isCurrentlyActive = this.activeContainers.contains(pos);
 
-        if (list == null) {
-            // Item not present in Keep Core
-            ArrayList<KeepEntry> newList = new ArrayList<>();
-            newList.add(new KeepEntry(by, controlled));
-            STORAGE.put(itemType, newList);
-        } else {
-            Iterator<KeepEntry> entryIterator = list.listIterator();
-            while (entryIterator.hasNext()) {
-                KeepEntry entry = entryIterator.next();
-                if (entry.getInstance().isEqual(controlled)) {
-                    if (entry.modifyCountBy(by)) {
-                        // The entry is empty and should be removed
-                        if (list.size() == 1) {
-                            // Remove all if this was the only entry
-                            STORAGE.remove(itemType);
-                        } else {
-                            entryIterator.remove();
-                        }
-                    }
-                    return;
+            if (isChunkLoaded && !isCurrentlyActive) {
+                // Chest is loaded
+                Storage<ItemVariant> storage = getStorageAt(pos);
+                if (storage != null) {
+                    this.activeContainers.add(pos);
+                    this.networkStorage.addStorageToNetwork(pos, storage);
+                    KeepNetworkRegistry.registerLink(pos, this.getBlockPos());
+                } else {
+                    iterator.remove();
                 }
             }
+            else if (!isChunkLoaded && isCurrentlyActive) {
+                // Mark the chest as unloaded
+                this.activeContainers.remove(pos);
+                this.networkStorage.removeStorageFromNetwork(pos);
+                KeepNetworkRegistry.unregisterLink(pos);
+            }
+        }
+    }
 
-            // Not found, adding entry
-            list.add(new KeepEntry(by, controlled));
+    // TODO Make a way to connect storage to a Keep Core
+    /**
+     * Call this when a player links a new storage block to the network
+     * @param containerPos The position of the storage block
+     */
+    public void linkNewContainer(BlockPos containerPos) {
+        if (!this.knownContainers.contains(containerPos)) {
+            this.knownContainers.add(containerPos);
+            // Mark Keep Core to save to disk
+            this.setChanged();
+
+            // Immediately sync so the player sees it without the 1-second delay
+            syncChunkStates();
+        }
+    }
+
+    // TODO Make a way to unlink storage to a Keep Core
+    /**
+     * Call this when a player removes or unlinks a storage block in the network
+     * @param containerPos The position of the storage block
+     */
+    public void unlinkContainer(BlockPos containerPos) {
+        if (this.knownContainers.contains(containerPos)) {
+            this.knownContainers.remove(containerPos);
+            // Mark Keep Core to save to disk
+            this.setChanged();
+
+            // Immediately sync so the player sees it without the 1-second delay
+            syncChunkStates();
         }
     }
 
     /**
-     * This should only be used sparsely when adding a new storage block
-     * @return Access to all storage
+     * Gets the amount of an item available
+     * @param variant The type of item
+     * @return The quantity available of that item
      */
-    public HashMap<String, ArrayList<KeepEntry>> getStorage() {
-        return this.STORAGE;
+    public long getAvailableAmount(ItemVariant variant) {
+        return this.networkStorage.getAvailableAmount(variant);
+    }
+
+    /**
+     * Inserts items into the network
+     * @param resource Item to insert
+     * @param maxAmount The requested number of items to insert
+     * @param transaction TransactionContext instance
+     * @return Total number of items inserted
+     */
+    public long insert(ItemVariant resource, long maxAmount, TransactionContext transaction) {
+        return this.networkStorage.insert(resource, maxAmount, transaction);
+    }
+
+    /**
+     * Extracts items from the network
+     * @param resource Item to extract
+     * @param maxAmount The requested number of items to extract
+     * @param transaction TransactionContext instance
+     * @return Total number of items extracted
+     */
+    public long extract(ItemVariant resource, long maxAmount, TransactionContext transaction) {
+        return this.networkStorage.extract(resource, maxAmount, transaction);
+    }
+
+    /**
+     * Helper to grab the Fabric Storage API wrapper for a block
+     */
+    private Storage<ItemVariant> getStorageAt(BlockPos pos) {
+        return ItemStorage.SIDED.find(this.level, pos, null);
+    }
+
+    @Override
+    public void tick(Level level, BlockPos pos, BlockState state, KeepCoreBlockEntity entity) {
+        tick();
     }
 }
