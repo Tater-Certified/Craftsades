@@ -3,6 +3,7 @@ package com.github.tatercertified.craftsades.kingdom;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.LongTag;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.server.level.ServerPlayer;
 
@@ -14,8 +15,7 @@ public class Kingdom {
     private String name;
     private UUID king;
     private final Set<UUID> members = new HashSet<>();
-    private final Set<Territory> territories = new HashSet<>();
-    private BlockPos keepCorePos;
+    private final Set<BlockPos> keepCores = new HashSet<>();
 
     public Kingdom(String name, UUID king) {
         this.name = name;
@@ -31,7 +31,7 @@ public class Kingdom {
     }
 
     public boolean exists() {
-        return this.keepCorePos != null;
+        return !this.keepCores.isEmpty();
     }
 
     public void setName(String name) {
@@ -58,39 +58,40 @@ public class Kingdom {
         return this.members.contains(member);
     }
 
-    public void loadTerritories(Set<Territory> territories) {
-        this.territories.addAll(territories);
+    public void loadKeepCores(Set<BlockPos> keepCores) {
+        this.keepCores.addAll(keepCores);
     }
 
-    public Set<Territory> getTerritories() {
-        return this.territories;
+    public Set<BlockPos> getKeepCores() {
+        return this.keepCores;
     }
 
-    public void setKeepCorePos(BlockPos keepCorePos) {
-        this.keepCorePos = keepCorePos;
+    public void addKeepCore(BlockPos pos) {
+        this.keepCores.add(pos);
+    }
+
+    public void removeKeepCore(BlockPos pos) {
+        this.keepCores.remove(pos);
     }
 
     public CompoundTag toTag() {
         CompoundTag tag = new CompoundTag();
 
-        tag.putString("name", name);
+        tag.putString("name", this.name);
 
-        tag.putString("king", king.toString());
+        tag.putString("king", this.king.toString());
 
         ListTag membersTag = new ListTag();
-        for (UUID member : members) {
+        for (UUID member : this.members) {
             membersTag.add(StringTag.valueOf(member.toString()));
         }
         tag.put("members", membersTag);
 
-        ListTag territoriesTag = new ListTag();
-        for (Territory territory : territories) {
-            territoriesTag.add(StringTag.valueOf(territory.toString()));
+        ListTag keepCoresTag = new ListTag();
+        for (BlockPos keepCore : this.keepCores) {
+            keepCoresTag.add(LongTag.valueOf(keepCore.asLong()));
         }
-        tag.put("territories", territoriesTag);
-
-        tag.putLong("keepCore", keepCorePos.asLong());
-
+        tag.put("keepCores", keepCoresTag);
         return tag;
     }
 
@@ -101,8 +102,6 @@ public class Kingdom {
 
         Kingdom kingdom = new Kingdom(name, king);
 
-        kingdom.setKeepCorePos(BlockPos.of(tag.getLong("keepCore").get()));
-
         Set<UUID> members = new HashSet<>();
         ListTag membersTag = tag.getList("members").get();
         for (int i = 0; i < membersTag.size(); i++) {
@@ -110,12 +109,12 @@ public class Kingdom {
         }
         kingdom.loadMembers(members);
 
-        Set<Territory> territoriesSet = new HashSet<>();
-        ListTag territoryTag = tag.getList("territories").get();
-        for (int i = 0; i < territoryTag.size(); i++) {
-            territoriesSet.add(Territory.fromTag(membersTag.getCompound(i).get()));
+        Set<BlockPos> keepCores = new HashSet<>();
+        ListTag keepCoresTag = tag.getList("keepCores").get();
+        for (net.minecraft.nbt.Tag value : keepCoresTag) {
+            keepCores.add(BlockPos.of(value.asLong().get()));
         }
-        kingdom.loadTerritories(territoriesSet);
+        kingdom.loadKeepCores(keepCores);
 
         return kingdom;
     }
