@@ -20,5 +20,5 @@ public class CraftsadesItems {
         );
     }
 
-    public static void registerModItems() {}
+    public static void registerItems() {}
 }
