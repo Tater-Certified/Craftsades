@@ -16,6 +16,7 @@ public class Kingdom {
     private UUID king;
     private final Set<UUID> members = new HashSet<>();
     private final Set<BlockPos> keepCores = new HashSet<>();
+    private boolean isBeingConquered = false;
 
     public Kingdom(String name, UUID king) {
         this.name = name;
@@ -34,8 +35,22 @@ public class Kingdom {
         return !this.keepCores.isEmpty();
     }
 
+    public boolean isBeingConquered() {
+        return this.isBeingConquered;
+    }
+
+    public void setBeingConquered(boolean beingConquered) {
+        this.isBeingConquered = beingConquered;
+    }
+
     public void setName(String name) {
         this.name = name;
+    }
+
+    public void disbandKingdom() {
+        this.isBeingConquered = false;
+        this.keepCores.clear();
+        this.members.clear();
     }
 
     public String getName() {

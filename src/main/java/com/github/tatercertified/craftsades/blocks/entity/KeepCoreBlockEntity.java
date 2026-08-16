@@ -1,5 +1,8 @@
 package com.github.tatercertified.craftsades.blocks.entity;
 
+import com.github.tatercertified.craftsades.conquest.Conquest;
+import com.github.tatercertified.craftsades.conquest.ConquestHelper;
+import com.github.tatercertified.craftsades.conquest.ConquestManager;
 import com.github.tatercertified.craftsades.kingdom.Kingdom;
 import com.github.tatercertified.craftsades.storage.KeepCoreStorage;
 import com.github.tatercertified.craftsades.storage.KeepNetworkRegistry;
@@ -10,6 +13,8 @@ import net.fabricmc.fabric.api.transfer.v1.item.ItemVariant;
 import net.fabricmc.fabric.api.transfer.v1.storage.Storage;
 import net.fabricmc.fabric.api.transfer.v1.transaction.TransactionContext;
 import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityTicker;
@@ -17,8 +22,10 @@ import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
+import net.minecraft.world.phys.AABB;
 
 import java.util.HashSet;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
@@ -37,6 +44,8 @@ public class KeepCoreBlockEntity extends BlockEntity implements BlockEntityTicke
     private final Set<BlockPos> activeContainers = new HashSet<>();
 
     private int lifecycleTick = 0;
+
+    private int conquestCheckTimer = 0;
 
     // TODO Register in BlockEntityTypes.java
     public static BlockEntityType<KeepCoreBlockEntity> KEEP_CORE;
@@ -66,6 +75,10 @@ public class KeepCoreBlockEntity extends BlockEntity implements BlockEntityTicke
      */
     public void markStorageDirty(BlockPos containerPos) {
         this.dirtyContainersThisTick.add(containerPos);
+    }
+
+    public Kingdom getKingdom() {
+        return this.kingdom;
     }
 
     /**
@@ -99,6 +112,40 @@ public class KeepCoreBlockEntity extends BlockEntity implements BlockEntityTicke
             this.lifecycleTick = 0;
             syncChunkStates();
         }
+
+        // Check for conquests
+        if (this.conquestCheckTimer++ >= 20) {
+            this.conquestCheckTimer = 0;
+            checkForInvaders();
+        }
+    }
+
+    private void checkForInvaders() {
+        // Skip if this core is already part of an active conquest
+        if (ConquestManager.isCoreUnderAttack(this.getBlockPos(), (ServerLevel) this.level)) {
+            return;
+        }
+
+        // Define the 128x128 column region
+        AABB detectionArea = new AABB(
+                this.worldPosition.getX() - 64, level.getMinY(), this.worldPosition.getZ() - 64,
+                this.worldPosition.getX() + 64, level.getMaxY(), this.worldPosition.getZ() + 64
+        );
+
+        // Look for any player holding God's Grace
+        List<ServerPlayer> players = level.getEntitiesOfClass(ServerPlayer.class, detectionArea);
+        for (ServerPlayer player : players) {
+            if (ConquestHelper.canConquer(player, this.getBlockPos())) {
+                triggerConquest(player);
+                break;
+            }
+        }
+    }
+
+    private void triggerConquest(ServerPlayer player) {
+        Set<BlockPos> kingdomCores = this.getKingdom().getKeepCores();
+        Conquest conquest = new Conquest(kingdomCores, this.getBlockPos(), player);
+        ConquestManager.startConquest(conquest);
     }
 
     private void syncChunkStates() {
